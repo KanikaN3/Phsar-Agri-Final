@@ -3,9 +3,10 @@ package com.example.phsar_agri.ui.screens.chat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,7 +49,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -91,10 +91,10 @@ fun ConversationScreen(
     var text by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
 
-    // The message I long-pressed to delete (null = no dialog)
+    // The message I want to delete (null = no dialog)
     var messageToDelete by remember { mutableStateOf<ChatMessage?>(null) }
-    // The photo shown full screen (null = none)
-    var openPhotoUrl by remember { mutableStateOf<String?>(null) }
+    // The photo message shown full screen (null = none)
+    var openPhoto by remember { mutableStateOf<ChatMessage?>(null) }
 
     // Android's photo picker (no permission needed)
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -167,9 +167,15 @@ fun ConversationScreen(
                         MessageBubble(
                             message = message,
                             isMine = isMine,
-                            // Only my own messages can be deleted
-                            onLongPress = if (isMine) ({ messageToDelete = message }) else null,
-                            onOpenPhoto = { url -> openPhotoUrl = url }
+                            // Tap: photo → open it full screen; my text → ask to delete
+                            onTap = {
+                                when {
+                                    message.isPhoto -> openPhoto = message
+                                    isMine -> messageToDelete = message
+                                }
+                            },
+                            // Long-press (real phone): delete my message
+                            onLongPress = if (isMine) ({ messageToDelete = message }) else null
                         )
                     }
                 }
@@ -244,27 +250,28 @@ fun ConversationScreen(
         )
     }
 
-    // ----- Full-screen photo -----
-    openPhotoUrl?.let { url ->
+    // ----- Full-screen photo (with Delete for my own photo) -----
+    openPhoto?.let { photo ->
+        val isMyPhoto = photo.senderId == viewModel.myId
         Dialog(
-            onDismissRequest = { openPhotoUrl = null },
+            onDismissRequest = { openPhoto = null },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black)
-                    .clickable { openPhotoUrl = null },
+                    .clickable { openPhoto = null },
                 contentAlignment = Alignment.Center
             ) {
                 AsyncImage(
-                    model = url,
+                    model = photo.imageUrl,
                     contentDescription = stringResource(R.string.photo_label),
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxWidth()
                 )
                 IconButton(
-                    onClick = { openPhotoUrl = null },
+                    onClick = { openPhoto = null },
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(8.dp)
@@ -274,6 +281,23 @@ fun ConversationScreen(
                         contentDescription = stringResource(R.string.close),
                         tint = Color.White
                     )
+                }
+                if (isMyPhoto) {
+                    TextButton(
+                        onClick = {
+                            openPhoto = null
+                            messageToDelete = photo
+                        },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp)
+                    ) {
+                        Text(
+                            stringResource(R.string.delete),
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         }
@@ -346,12 +370,13 @@ private fun DayLabel(text: String) {
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageBubble(
     message: ChatMessage,
     isMine: Boolean,
-    onLongPress: (() -> Unit)?,
-    onOpenPhoto: (String) -> Unit
+    onTap: () -> Unit,
+    onLongPress: (() -> Unit)?
 ) {
     // My messages: green, on the right. Their messages: white, on the left.
     val shape = if (isMine) {
@@ -360,13 +385,13 @@ private fun MessageBubble(
         RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 4.dp, bottomEnd = 18.dp)
     }
 
-    // Tap = open the photo; long-press = delete (my messages only)
-    val gestures = Modifier.pointerInput(message.messageId, onLongPress != null) {
-        detectTapGestures(
-            onTap = { if (message.isPhoto) onOpenPhoto(message.imageUrl) },
-            onLongPress = { onLongPress?.invoke() }
+    // Tap and long-press
+    val gestures = Modifier
+        .clip(shape)
+        .combinedClickable(
+            onClick = onTap,
+            onLongClick = onLongPress
         )
-    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -380,9 +405,8 @@ private fun MessageBubble(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(220.dp)
-                    .clip(shape)
-                    .background(AccentSurface)
                     .then(gestures)
+                    .background(AccentSurface)
             )
         } else {
             // ----- Text bubble -----

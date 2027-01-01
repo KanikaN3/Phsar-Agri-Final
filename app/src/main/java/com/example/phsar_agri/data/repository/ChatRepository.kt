@@ -3,6 +3,7 @@ package com.example.phsar_agri.data.repository
 import com.example.phsar_agri.data.model.Chat
 import com.example.phsar_agri.data.model.ChatMessage
 import com.example.phsar_agri.data.model.User
+import com.example.phsar_agri.notifications.ChatNotifier
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -143,6 +144,9 @@ class ChatRepository(
 
     /** All messages in one chat, oldest first. Updates live. */
     fun observeMessages(chatId: String): Flow<List<ChatMessage>> = callbackFlow {
+        // I'm reading this chat → don't show a notification for it
+        ChatNotifier.openChatId = chatId
+
         val registration = db.collection(CHATS).document(chatId)
             .collection(MESSAGES)
             .addSnapshotListener { snapshot, error ->
@@ -167,7 +171,10 @@ class ChatRepository(
                     .sortedBy { it.createdAt?.seconds ?: Long.MAX_VALUE }
                 trySend(messages)
             }
-        awaitClose { registration.remove() }
+        awaitClose {
+            registration.remove()
+            if (ChatNotifier.openChatId == chatId) ChatNotifier.openChatId = null
+        }
     }
 
     /** All my chats that have at least one message, newest first. Updates live. */
